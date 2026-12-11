@@ -383,6 +383,8 @@ lfb_output_chars_done:
 ;  IN:	AL  = char to display
 ; OUT:	All registers preserved
 lfb_output_char:
+	; %include 'xlr.asm'
+temp_lfb_glyph_call:
 	call lfb_glyph
 	call lfb_inc_cursor
 	ret
