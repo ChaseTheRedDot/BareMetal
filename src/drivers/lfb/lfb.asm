@@ -488,7 +488,7 @@ lfb_glyph_done:
 ; -----------------------------------------------------------------------------
 ; lfb_pixel -- Put a pixel on the screen
 ;  IN:	EBX = Packed X & Y coordinates (YYYYXXXX)
-;	EAX = Pixel Details (AARRGGBB)
+;		EAX = Pixel Details (AARRGGBB)
 ; OUT:	All registers preserved
 lfb_pixel:
 	push rdi
@@ -496,6 +496,91 @@ lfb_pixel:
 	push rcx
 	push rbx
 	push rax
+
+	; Alpha blending
+	; Unpack alpha value
+
+
+	; Find the "old" color of the current pixel
+	; OFFSET = (Y * pixelPerScanline + X) * 4
+	mov r9d, ebx
+	shr r9d, 16			; r9d = Y
+	movzx ecx, word[os_screen_ppsl]
+	imul r9d, ecx
+	movzx r10d, bx		; r10d = X
+	add r9d, r10d		
+	shl r9d, 2			; OFFSET
+
+	mov rdi, [os_screen_lfb]
+	add rdi, r9			; FramebufferBaseAddr + OFFSET
+	mov esi, [rdi]		; Get the color
+
+	; Unpack the "old" color
+	mov ecx, esi
+	and ecx, 0xFF		; Blue
+	mov edx, esi
+	shr edx, 8
+	and edx, 0xFF		; Green
+	shr esi, 16
+	and esi, 0xFF		; Red
+
+	; Unpack the new color
+	mov r8d, eax
+	shr r8d, 24			; Alpha
+	mov r9d, eax
+	shr r9d, 16
+	and r9d, 0xFF		; Red
+	mov r10d, eax
+	shr r10d, 8
+	and r10d, 0xFF		; Green
+	movzx r11d, ax		; Blue	
+
+	push rdx			; It will be used for division
+	; finalColor = (newColor * alpha + oldColor * (255 - alpha))/255
+	; res: https://stackoverflow.com/questions/746899/how-to-calculate-an-rgb-colour-by-specifying-an-alpha-blending-amount
+	mov r12d, 255		; Const
+	; => RED
+	imul r9d, r8d		; newColor * aplha
+	mov r13d, r12d
+	sub r13d, r8d		; 255 - aplha
+	imul r13d, esi
+	add r9d, r13d
+	xor edx, edx
+	mov eax, r9d
+	div r12d
+	mov r9d, eax		; r9d = finalColor(red)
+	; => GREEN
+	imul r10d, r8d
+	mov r13d, r12d
+	sub r13d, r8d
+	pop rdx				; "Old" green color
+	imul r13d, edx
+	add r10d, r13d
+	xor edx, edx
+	mov eax, r10d
+	div r12d
+	mov r10d, eax		; r10d = finalColor(green)
+	; => BLUE
+	imul r11d, r8d
+	mov r13d, r12d
+	sub r13d, r8d
+	imul r13d, ecx
+	add r11d, r13d
+	xor edx, edx
+	mov eax, r11d
+	div r12d
+	mov r9d, eax		; r11d = finalColor(blue)
+
+	; Pack the final alpha-blended colors
+	mov eax, r8d
+	shl eax, 24			; AA
+	mov ebx, r9d
+	shl ebx, 16
+	or eax, ebx			; AARR
+	mov ebx, r10d
+	shl ebx, 8
+	or eax, ebx			; AARRGG
+	or eax, r11d		; AARRGGBB
 
 	; Calculate offset in video memory and store pixel
 	push rax			; Save the pixel details
