@@ -383,7 +383,7 @@ lfb_output_chars_done:
 ;  IN:	AL  = char to display
 ; OUT:	All registers preserved
 lfb_output_char:
-	; %include 'xlr.asm'
+	%include 'drivers/lfb/xlr.asm'
 temp_lfb_glyph_call:
 	call lfb_glyph
 	call lfb_inc_cursor
@@ -497,91 +497,6 @@ lfb_pixel:
 	push rbx
 	push rax
 
-	; Alpha blending
-	; Unpack alpha value
-
-
-	; Find the "old" color of the current pixel
-	; OFFSET = (Y * pixelPerScanline + X) * 4
-	mov r9d, ebx
-	shr r9d, 16			; r9d = Y
-	movzx ecx, word[os_screen_ppsl]
-	imul r9d, ecx
-	movzx r10d, bx		; r10d = X
-	add r9d, r10d		
-	shl r9d, 2			; OFFSET
-
-	mov rdi, [os_screen_lfb]
-	add rdi, r9			; FramebufferBaseAddr + OFFSET
-	mov esi, [rdi]		; Get the color
-
-	; Unpack the "old" color
-	mov ecx, esi
-	and ecx, 0xFF		; Blue
-	mov edx, esi
-	shr edx, 8
-	and edx, 0xFF		; Green
-	shr esi, 16
-	and esi, 0xFF		; Red
-
-	; Unpack the new color
-	mov r8d, eax
-	shr r8d, 24			; Alpha
-	mov r9d, eax
-	shr r9d, 16
-	and r9d, 0xFF		; Red
-	mov r10d, eax
-	shr r10d, 8
-	and r10d, 0xFF		; Green
-	movzx r11d, ax		; Blue	
-
-	push rdx			; It will be used for division
-	; finalColor = (newColor * alpha + oldColor * (255 - alpha))/255
-	; res: https://stackoverflow.com/questions/746899/how-to-calculate-an-rgb-colour-by-specifying-an-alpha-blending-amount
-	mov r12d, 255		; Const
-	; => RED
-	imul r9d, r8d		; newColor * aplha
-	mov r13d, r12d
-	sub r13d, r8d		; 255 - aplha
-	imul r13d, esi
-	add r9d, r13d
-	xor edx, edx
-	mov eax, r9d
-	div r12d
-	mov r9d, eax		; r9d = finalColor(red)
-	; => GREEN
-	imul r10d, r8d
-	mov r13d, r12d
-	sub r13d, r8d
-	pop rdx				; "Old" green color
-	imul r13d, edx
-	add r10d, r13d
-	xor edx, edx
-	mov eax, r10d
-	div r12d
-	mov r10d, eax		; r10d = finalColor(green)
-	; => BLUE
-	imul r11d, r8d
-	mov r13d, r12d
-	sub r13d, r8d
-	imul r13d, ecx
-	add r11d, r13d
-	xor edx, edx
-	mov eax, r11d
-	div r12d
-	mov r9d, eax		; r11d = finalColor(blue)
-
-	; Pack the final alpha-blended colors
-	mov eax, r8d
-	shl eax, 24			; AA
-	mov ebx, r9d
-	shl ebx, 16
-	or eax, ebx			; AARR
-	mov ebx, r10d
-	shl ebx, 8
-	or eax, ebx			; AARRGG
-	or eax, r11d		; AARRGGBB
-
 	; Calculate offset in video memory and store pixel
 	push rax			; Save the pixel details
 	mov rax, rbx
@@ -603,6 +518,118 @@ lfb_pixel:
 	pop rcx
 	pop rdx
 	pop rdi
+	ret
+; -----------------------------------------------------------------------------
+
+
+; -----------------------------------------------------------------------------
+; ilfb_pixel (Improved lfb_pixel) -- Put a pixel on the screen with alpha blending support
+;  IN:	EAX = X coordinate
+;		EBX = Y coordinate
+; 		R8D = Alpha
+;		R9D = Red
+;		R10D = Green
+;		R11D = Blue
+; OUT:	All registers preserved
+ilfb_pixel:
+	push r13
+	push r12
+	push r11
+	push r10
+	push r9
+	push r8
+	push rdi
+	push rsi
+	push rdx
+	push rcx
+	push rbx
+	push rax
+	
+	; ~ Alpha Blending
+	; Find the "old" color of the current pixel
+	; OFFSET = (Y * pixelPerScanline + X) * 4
+	movzx ecx, word[os_screen_ppsl]
+	imul ebx, ecx
+	add eax, ebx
+	shl eax, 2			; OFFSET
+	mov rdi, [os_screen_lfb]
+	add rdi, rax		; FramebufferBaseAddr + OFFSET
+	mov eax, [rdi]		; Get the color
+
+	; NOTE: The value stored at EAX and EBX (XY coordinates) are no longer needed beyond this line
+	; Unpack the "original" color
+	mov ecx, eax
+	and ecx, 0xFF		; Blue
+	mov ebx, eax
+	shr ebx, 8
+	and ebx, 0xFF		; Green
+	shr eax, 16
+	and eax, 0xFF		; Red
+
+	; finalColor = (newColor * alpha + oldColor * (255 - alpha))/255
+	; res: https://stackoverflow.com/questions/746899/how-to-calculate-an-rgb-colour-by-specifying-an-alpha-blending-amount
+	mov r12d, 255		; Const
+
+	; RED
+	imul r9d, r8d
+	mov r13d, r12d
+	sub r13d, r8d
+	imul r13d, eax		; oldColor * (255 - alpha)
+	add r9d, r13d
+	xor edx, edx
+	mov eax, r9d
+	div r12d
+	mov r9d, eax		; finalColor
+	
+	; => GREEN
+	imul r10d, r8d
+	mov r13d, r12d
+	sub r13d, r8d
+	imul r13d, ebx
+	add r10d, r13d
+	xor edx, edx
+	mov eax, r10d
+	div r12d
+	mov r10d, eax
+
+	; => BLUE
+	imul r11d, r8d
+	mov r13d, r12d
+	sub r13d, r8d
+	imul r13d, ecx
+	add r11d, r13d
+	xor edx, edx
+	mov eax, r11d
+	div r12d
+	mov r11d, eax
+
+	; Pack the final alpha-blended colors into EAX
+	mov eax, r8d
+	shl eax, 24			; AA
+	mov ebx, r9d
+	shl ebx, 16
+	or eax, ebx			; AARR
+	mov ebx, r10d
+	shl ebx, 8
+	or eax, ebx			; AARRGG
+	or eax, r11d		; AARRGGBB
+
+	mov [rdi], eax		; Write the pixel color to the framebuffer
+
+	test_label:
+	pop rax
+	pop rbx
+	pop rcx
+	pop rdx
+	pop rsi
+	pop rdi
+	pop r8
+	pop r9
+	pop r10
+	pop r11
+	pop r12
+	pop r13
+	
 	ret
 ; -----------------------------------------------------------------------------
 
